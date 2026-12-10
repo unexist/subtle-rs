@@ -12,12 +12,12 @@ edition = "2024"
 include = ["/src", "LICENSE"]
 
 [dependencies]
-env_logger = "0.11.12"
+env_logger = "0.11.13"
 log = "0.4.35"
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
 clap-config-file = "0.6.0"
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 config = "0.15.27"
 bitflags = "2.13.2"
 x11rb = { version = "0.14.0", features = ["randr", "xinerama", "xinput", "xkb", "image"] }
