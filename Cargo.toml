@@ -33,9 +33,9 @@ struct_iterable = "0.1.1"
 hex_color = "3.0.0"
 derive_builder = "0.20.2"
 strum_macros = "0.28.0"
-itertools = "0.15.0"
+itertools = "0.16.0"
 extism = { version = "1.42.0", optional = true }
-chrono = { version = "0.4.45", optional = true }
+chrono = { version = "0.4.46", optional = true }
 lazy_static = "1.5.1"
 switch_statement = "1.0.0"
 
