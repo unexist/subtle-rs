@@ -79,8 +79,6 @@ bitflags! {
         const SKIP_POINTER_WARP = 1 << 14;
         /// Skip urgent warp
         const SKIP_URGENT_WARP = 1 << 15;
-        /// Apply zaphod mode on physical screens only
-        const ZAPHOD_PHYSICAL = 1 << 16;
     }
 }
 
@@ -641,7 +639,6 @@ impl From<&Config> for Subtle {
         apply_config_flag!("click_to_focus", SubtleFlags::CLICK_TO_FOCUS);
         apply_config_flag!("skip_pointer_warp", SubtleFlags::SKIP_POINTER_WARP);
         apply_config_flag!("skip_urgent_warp", SubtleFlags::SKIP_URGENT_WARP);
-        apply_config_flag!("zaphod_phsical", SubtleFlags::ZAPHOD_PHYSICAL);
 
         subtle
     }
