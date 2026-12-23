@@ -9,27 +9,30 @@
 //! See the file LICENSE for details.
 //!
 
-use std::fmt;
-use std::cell::Cell;
-use bitflags::bitflags;
-use log::{debug, info};
-use anyhow::{Context, Result};
-use stdext::function_name;
-use veccell::VecCell;
-use x11rb::connection::Connection;
-use x11rb::{COPY_DEPTH_FROM_PARENT, CURRENT_TIME};
-use x11rb::protocol::randr::ConnectionExt as randr_ext;
-use x11rb::protocol::xinerama::ConnectionExt as xinerama_ext;
-use x11rb::protocol::xproto::{AtomEnum, BackPixmap, ConfigureWindowAux, ConnectionExt, CreateWindowAux, EventMask, PropMode, Rectangle, StackMode, Window, WindowClass};
-use x11rb::wrapper::ConnectionExt as ConnectionExtWrapper;
-use crate::config::{Config, MixedConfigVal};
-use crate::subtle::{SubtleFlags, Subtle};
 use crate::client::ClientFlags;
+use crate::config::{Config, MixedConfigVal};
 use crate::ewmh::WMState;
 use crate::panel;
 use crate::panel::{Panel, PanelAction, PanelFlags};
 use crate::plugin::Plugin;
+use crate::subtle::{Subtle, SubtleFlags};
 use crate::tagging::Tagging;
+use anyhow::{Context, Result};
+use bitflags::bitflags;
+use log::{debug, info};
+use std::cell::Cell;
+use std::fmt;
+use stdext::function_name;
+use veccell::VecCell;
+use x11rb::connection::Connection;
+use x11rb::protocol::randr::ConnectionExt as randr_ext;
+use x11rb::protocol::xinerama::ConnectionExt as xinerama_ext;
+use x11rb::protocol::xproto::{
+    AtomEnum, BackPixmap, ConfigureWindowAux, ConnectionExt, CreateWindowAux, EventMask, PropMode,
+    Rectangle, StackMode, Window, WindowClass,
+};
+use x11rb::wrapper::ConnectionExt as ConnectionExtWrapper;
+use x11rb::{COPY_DEPTH_FROM_PARENT, CURRENT_TIME};
 
 bitflags! {
     /// Config and state-flags for [`Screen`]
@@ -41,6 +44,8 @@ bitflags! {
         const BOTTOM_PANEL = 1 << 1;
         /// Screen is virtual
         const VIRTUAL = 1 << 2;
+        // Screen is excluded in zaphod
+        const NO_ZAPHOD = 1 << 3;
     }
 }
 
@@ -83,7 +88,7 @@ impl Screen {
             x,
             y,
             width,
-            height
+            height,
         };
 
         let mut screen = Self {
@@ -96,31 +101,60 @@ impl Screen {
         let default_screen = &conn.setup().roots[subtle.screen_num];
 
         let aux = CreateWindowAux::default()
-            .event_mask(EventMask::BUTTON_PRESS
-                | EventMask::ENTER_WINDOW
-                | EventMask::LEAVE_WINDOW
-                | EventMask::EXPOSURE)
+            .event_mask(
+                EventMask::BUTTON_PRESS
+                    | EventMask::ENTER_WINDOW
+                    | EventMask::LEAVE_WINDOW
+                    | EventMask::EXPOSURE,
+            )
             .override_redirect(1)
             .background_pixmap(BackPixmap::PARENT_RELATIVE);
 
         screen.top_panel_win = conn.generate_id()?;
 
-        conn.create_window(COPY_DEPTH_FROM_PARENT, screen.top_panel_win, default_screen.root,
-                           0, 0, 1, 1, 0,
-                           WindowClass::INPUT_OUTPUT, default_screen.root_visual, &aux)?.check()?;
+        conn.create_window(
+            COPY_DEPTH_FROM_PARENT,
+            screen.top_panel_win,
+            default_screen.root,
+            0,
+            0,
+            1,
+            1,
+            0,
+            WindowClass::INPUT_OUTPUT,
+            default_screen.root_visual,
+            &aux,
+        )?
+        .check()?;
 
         screen.bottom_panel_win = conn.generate_id()?;
 
-        conn.create_window(COPY_DEPTH_FROM_PARENT, screen.bottom_panel_win, default_screen.root,
-                           0, 0, 1, 1, 0,
-                           WindowClass::INPUT_OUTPUT, default_screen.root_visual, &aux)?.check()?;
+        conn.create_window(
+            COPY_DEPTH_FROM_PARENT,
+            screen.bottom_panel_win,
+            default_screen.root,
+            0,
+            0,
+            1,
+            1,
+            0,
+            WindowClass::INPUT_OUTPUT,
+            default_screen.root_visual,
+            &aux,
+        )?
+        .check()?;
 
         debug!("{}: screen={}", function_name!(), screen);
 
         Ok(screen)
     }
 
-    pub(crate) fn handle_action(&self, subtle: &Subtle, action: &PanelAction, is_bottom: bool) -> Result<()> {
+    pub(crate) fn handle_action(
+        &self,
+        subtle: &Subtle,
+        action: &PanelAction,
+        is_bottom: bool,
+    ) -> Result<()> {
         for panel in self.panels.iter() {
             panel.handle_action(subtle, action, is_bottom)?;
         }
@@ -150,9 +184,17 @@ impl Default for Screen {
 
 impl fmt::Display for Screen {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "(geom=(x={}, y={}, width={}, height={}, view_idx={}, panel_len={}, flags={:?}))",
-               self.geom.x, self.geom.y, self.geom.width, self.geom.height,
-               self.view_idx.get(), self.panels.len(), self.flags)
+        write!(
+            f,
+            "(geom=(x={}, y={}, width={}, height={}, view_idx={}, panel_len={}, flags={:?}))",
+            self.geom.x,
+            self.geom.y,
+            self.geom.width,
+            self.geom.height,
+            self.view_idx.get(),
+            self.panels.len(),
+            self.flags
+        )
     }
 }
 
@@ -168,7 +210,13 @@ impl fmt::Display for Screen {
 /// # Returns
 ///
 /// A [`Result`] with either [`unit`] on success or otherwise [`anyhow::Error`]
-fn parse_panels(screen: &mut Screen, panel_list: &Vec<String>, plugin_list: &Vec<Plugin>, screen_idx: usize,  is_bottom: bool) {
+fn parse_panels(
+    screen: &mut Screen,
+    panel_list: &Vec<String>,
+    plugin_list: &Vec<Plugin>,
+    screen_idx: usize,
+    is_bottom: bool,
+) {
     let mut flags = PanelFlags::empty();
 
     // Add bottom marker to first panel on bottom panel in linear vec
@@ -177,14 +225,14 @@ fn parse_panels(screen: &mut Screen, panel_list: &Vec<String>, plugin_list: &Vec
     }
 
     for panel_name in panel_list.iter() {
-
         // Create panel
         if let Ok(mut panel) = Panel::new(panel_name) {
             panel.flags |= flags;
             panel.screen_idx = screen_idx;
 
             if panel.flags.intersects(PanelFlags::PLUGIN) {
-                if let Some(idx) = plugin_list.iter()
+                if let Some(idx) = plugin_list
+                    .iter()
                     .position(|p| panel_name.ends_with(&format!("${}", p.name)))
                 {
                     panel.plugin_idx = idx;
@@ -213,14 +261,21 @@ pub(crate) fn init(config: &Config, subtle: &mut Subtle) -> Result<()> {
     // Check xrandr support
     if subtle.flags.intersects(SubtleFlags::XRANDR) {
         let default_screen = &conn.setup().roots[subtle.screen_num];
-        let crtcs= conn.randr_get_screen_resources_current(default_screen.root)?.reply()?.crtcs;
+        let crtcs = conn
+            .randr_get_screen_resources_current(default_screen.root)?
+            .reply()?
+            .crtcs;
 
         for crtc in crtcs.iter() {
             let screen_size = conn.randr_get_crtc_info(*crtc, CURRENT_TIME)?.reply()?;
 
-            if let Ok(screen) = Screen::new(subtle, screen_size.x, screen_size.y,
-                                            screen_size.width, screen_size.height)
-            {
+            if let Ok(screen) = Screen::new(
+                subtle,
+                screen_size.x,
+                screen_size.y,
+                screen_size.width,
+                screen_size.height,
+            ) {
                 subtle.screens.push(screen);
             }
         }
@@ -232,13 +287,16 @@ pub(crate) fn init(config: &Config, subtle: &mut Subtle) -> Result<()> {
             let screens = conn.xinerama_query_screens()?.reply()?.screen_info;
 
             for screen_info in screens.iter() {
-                if let Ok(screen) = Screen::new(subtle, screen_info.x_org, screen_info.y_org,
-                                                screen_info.width, screen_info.height)
-                {
+                if let Ok(screen) = Screen::new(
+                    subtle,
+                    screen_info.x_org,
+                    screen_info.y_org,
+                    screen_info.width,
+                    screen_info.height,
+                ) {
                     subtle.screens.push(screen);
                 }
             }
-
         }
     }
 
@@ -253,7 +311,11 @@ pub(crate) fn init(config: &Config, subtle: &mut Subtle) -> Result<()> {
     for (screen_idx, values) in config.screens.iter().enumerate() {
         // Handle virtual screens
         if let Some(MixedConfigVal::VVI(virtuals)) = values.get("virtual") {
-            let orig_geom = subtle.screens.get(screen_idx).context("Cannot get screen?")?.geom;
+            let orig_geom = subtle
+                .screens
+                .get(screen_idx)
+                .context("Cannot get screen?")?
+                .geom;
 
             for (virt_idx, virt_geom_ary) in virtuals.iter().enumerate() {
                 let virt_geom = Rectangle {
@@ -265,14 +327,21 @@ pub(crate) fn init(config: &Config, subtle: &mut Subtle) -> Result<()> {
 
                 // Update original screen or split into virtual one
                 if 0 < virt_idx {
-                    let mut vscreen = Screen::new(subtle, virt_geom.x, virt_geom.y,
-                                                  virt_geom.width, virt_geom.height)?;
+                    let mut vscreen = Screen::new(
+                        subtle,
+                        virt_geom.x,
+                        virt_geom.y,
+                        virt_geom.width,
+                        virt_geom.height,
+                    )?;
 
                     vscreen.flags.insert(ScreenFlags::VIRTUAL);
                     subtle.screens.push(vscreen);
                 } else {
-                    let orig_screen = subtle.screens
-                        .get_mut(screen_idx).context("Cannot get screen?")?;
+                    let orig_screen = subtle
+                        .screens
+                        .get_mut(screen_idx)
+                        .context("Cannot get screen?")?;
 
                     orig_screen.geom = virt_geom;
                     orig_screen.base = virt_geom;
@@ -296,6 +365,10 @@ pub(crate) fn init(config: &Config, subtle: &mut Subtle) -> Result<()> {
 
                     screen.flags.insert(ScreenFlags::BOTTOM_PANEL);
                 }
+            }
+
+            if let Some(MixedConfigVal::VS(no_zaphod)) = values.get("no_zaphod") {
+                screen.flags.insert(ScreenFlags::NO_ZAPHOD);
             }
         }
     }
@@ -337,7 +410,6 @@ pub(crate) fn configure(subtle: &Subtle) -> Result<()> {
         let mut visible = 0;
 
         if let Some(client) = clients.get_mut(client_idx) {
-
             // Ignore dead or just iconified clients
             if client.flags.intersects(ClientFlags::DEAD) {
                 continue;
@@ -347,18 +419,23 @@ pub(crate) fn configure(subtle: &Subtle) -> Result<()> {
             client_tags.insert(client.tags);
 
             for (screen_idx, screen) in subtle.screens.iter().enumerate() {
-                if -1 != screen.view_idx.get() && let Some(view) = subtle.views.get(screen.view_idx.get() as usize) {
-
+                if -1 != screen.view_idx.get()
+                    && let Some(view) = subtle.views.get(screen.view_idx.get() as usize)
+                {
                     // Set visible tags and views to ease lookups
                     visible_tags.insert(view.tags);
-                    visible_views.insert(Tagging::from_bits_retain(1 << (screen.view_idx.get() + 1)));
+                    visible_views
+                        .insert(Tagging::from_bits_retain(1 << (screen.view_idx.get() + 1)));
 
-                    if view.tags.intersects(client.tags) ||
-                        client.flags.intersects(ClientFlags::MODE_STICK | ClientFlags::TYPE_DESKTOP)
+                    if view.tags.intersects(client.tags)
+                        || client
+                            .flags
+                            .intersects(ClientFlags::MODE_STICK | ClientFlags::TYPE_DESKTOP)
                     {
                         // Keep screen when sticky
                         if client.flags.intersects(ClientFlags::MODE_STICK)
-                            && let Some(client_screen) = subtle.screens.get(client.screen_idx as usize)
+                            && let Some(client_screen) =
+                                subtle.screens.get(client.screen_idx as usize)
                         {
                             new_view_idx = client_screen.view_idx.get() as usize;
                             new_screen_idx = client.screen_idx as usize;
@@ -388,11 +465,23 @@ pub(crate) fn configure(subtle: &Subtle) -> Result<()> {
                 }
 
                 // EWMH: Desktop, screen
-                conn.change_property32(PropMode::REPLACE, client.win, atoms._NET_WM_DESKTOP,
-                                       AtomEnum::CARDINAL, &[new_view_idx as u32])?.check()?;
+                conn.change_property32(
+                    PropMode::REPLACE,
+                    client.win,
+                    atoms._NET_WM_DESKTOP,
+                    AtomEnum::CARDINAL,
+                    &[new_view_idx as u32],
+                )?
+                .check()?;
 
-                conn.change_property32(PropMode::REPLACE, client.win, atoms.SUBTLE_CLIENT_SCREEN,
-                                       AtomEnum::CARDINAL, &[new_screen_idx as u32])?.check()?;
+                conn.change_property32(
+                    PropMode::REPLACE,
+                    client.win,
+                    atoms.SUBTLE_CLIENT_SCREEN,
+                    AtomEnum::CARDINAL,
+                    &[new_screen_idx as u32],
+                )?
+                .check()?;
 
                 client.arrange(subtle, new_gravity_idx, new_screen_idx as isize)?;
             } else {
@@ -424,15 +513,32 @@ pub(crate) fn configure(subtle: &Subtle) -> Result<()> {
     // EWMH: Visible tags, views
     let default_screen = &conn.setup().roots[subtle.screen_num];
 
-    conn.change_property32(PropMode::REPLACE, default_screen.root, atoms.SUBTLE_VISIBLE_TAGS,
-                           AtomEnum::CARDINAL, &[visible_tags.bits()])?.check()?;
-    conn.change_property32(PropMode::REPLACE, default_screen.root, atoms.SUBTLE_VISIBLE_VIEWS,
-                           AtomEnum::CARDINAL, &[visible_views.bits()])?.check()?;
+    conn.change_property32(
+        PropMode::REPLACE,
+        default_screen.root,
+        atoms.SUBTLE_VISIBLE_TAGS,
+        AtomEnum::CARDINAL,
+        &[visible_tags.bits()],
+    )?
+    .check()?;
+    conn.change_property32(
+        PropMode::REPLACE,
+        default_screen.root,
+        atoms.SUBTLE_VISIBLE_VIEWS,
+        AtomEnum::CARDINAL,
+        &[visible_views.bits()],
+    )?
+    .check()?;
 
     conn.flush()?;
 
-    debug!("{}: visible_tags={:?}, visible_views={:?}, client_tags={:?}",
-        function_name!(), visible_tags, visible_views, client_tags);
+    debug!(
+        "{}: visible_tags={:?}, visible_views={:?}, client_tags={:?}",
+        function_name!(),
+        visible_tags,
+        visible_views,
+        client_tags
+    );
 
     Ok(())
 }
@@ -450,13 +556,14 @@ pub(crate) fn resize(subtle: &mut Subtle) -> Result<()> {
     let conn = subtle.conn.get().unwrap();
 
     for screen in subtle.screens.iter_mut() {
-
         // Add strut
         screen.geom.x = screen.base.x + subtle.clients_style.padding.left;
         screen.geom.y = screen.base.y + subtle.clients_style.padding.top;
-        screen.geom.width = (screen.base.width as i16 - subtle.clients_style.padding.left
+        screen.geom.width = (screen.base.width as i16
+            - subtle.clients_style.padding.left
             - subtle.clients_style.padding.right) as u16;
-        screen.geom.height = (screen.base.height as i16 - subtle.clients_style.padding.top
+        screen.geom.height = (screen.base.height as i16
+            - subtle.clients_style.padding.top
             - subtle.clients_style.padding.bottom) as u16;
 
         // Update panels
@@ -481,13 +588,13 @@ pub(crate) fn resize(subtle: &mut Subtle) -> Result<()> {
         if screen.flags.intersects(ScreenFlags::BOTTOM_PANEL) {
             let aux = ConfigureWindowAux::default()
                 .x(screen.base.x as i32)
-                .y(screen.base.y as i32 + screen.base.height as i32
-                    - subtle.panel_height as i32)
+                .y(screen.base.y as i32 + screen.base.height as i32 - subtle.panel_height as i32)
                 .width(screen.base.width as u32)
                 .height(subtle.panel_height as u32)
                 .stack_mode(StackMode::ABOVE);
 
-            conn.configure_window(screen.bottom_panel_win, &aux)?.check()?;
+            conn.configure_window(screen.bottom_panel_win, &aux)?
+                .check()?;
             conn.map_window(screen.bottom_panel_win)?.check()?;
 
             // Update height
@@ -532,25 +639,49 @@ pub(crate) fn publish(subtle: &Subtle, publish_all: bool) -> Result<()> {
             workareas.push(screen.geom.height as u32);
 
             panels.push(if screen.flags.intersects(ScreenFlags::TOP_PANEL) {
-                subtle.panel_height as u32 } else { 0 });
+                subtle.panel_height as u32
+            } else {
+                0
+            });
             panels.push(if screen.flags.intersects(ScreenFlags::BOTTOM_PANEL) {
-                subtle.panel_height as u32 } else { 0 });
+                subtle.panel_height as u32
+            } else {
+                0
+            });
 
             viewports.push(0);
             viewports.push(0);
         }
 
         // EWMH: Workarea
-        conn.change_property32(PropMode::REPLACE, default_screen.root, atoms._NET_WORKAREA,
-                               AtomEnum::CARDINAL, &workareas)?.check()?;
+        conn.change_property32(
+            PropMode::REPLACE,
+            default_screen.root,
+            atoms._NET_WORKAREA,
+            AtomEnum::CARDINAL,
+            &workareas,
+        )?
+        .check()?;
 
         // EWMH: Screen panels
-        conn.change_property32(PropMode::REPLACE, default_screen.root, atoms.SUBTLE_SCREEN_PANELS,
-                               AtomEnum::CARDINAL, &panels)?.check()?;
+        conn.change_property32(
+            PropMode::REPLACE,
+            default_screen.root,
+            atoms.SUBTLE_SCREEN_PANELS,
+            AtomEnum::CARDINAL,
+            &panels,
+        )?
+        .check()?;
 
         // EWMH: Desktop viewport
-        conn.change_property32(PropMode::REPLACE, default_screen.root, atoms._NET_DESKTOP_VIEWPORT,
-                               AtomEnum::CARDINAL, &viewports)?.check()?;
+        conn.change_property32(
+            PropMode::REPLACE,
+            default_screen.root,
+            atoms._NET_DESKTOP_VIEWPORT,
+            AtomEnum::CARDINAL,
+            &viewports,
+        )?
+        .check()?;
     }
 
     let mut views: Vec<u32> = Vec::with_capacity(subtle.screens.len());
@@ -560,8 +691,14 @@ pub(crate) fn publish(subtle: &Subtle, publish_all: bool) -> Result<()> {
     }
 
     // EWMH: Views per screen
-    conn.change_property32(PropMode::REPLACE, default_screen.root, atoms.SUBTLE_SCREEN_VIEWS,
-                           AtomEnum::CARDINAL, &views)?.check()?;
+    conn.change_property32(
+        PropMode::REPLACE,
+        default_screen.root,
+        atoms.SUBTLE_SCREEN_VIEWS,
+        AtomEnum::CARDINAL,
+        &views,
+    )?
+    .check()?;
 
     conn.flush()?;
 
